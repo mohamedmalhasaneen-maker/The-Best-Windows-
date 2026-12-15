@@ -42,7 +42,7 @@ service cloud.firestore {
 
     function hasValidPasscodeProof(data) {
       return hashing.sha256(('tbw_server_v1:' + data.proof).toUtf8()).toHexString().lower()
-        == '8a9e3dc7be58f77496053e814b883e4a8a45876771c9e71fdb8a08f8116e2486';
+        == '78e9759f22937c7f7f901bcf4c9d81215139793ace9884e04b5831755f1723e9';
     }
 
     function isValidPricingConfig(data) {
