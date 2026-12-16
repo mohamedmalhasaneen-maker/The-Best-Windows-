@@ -41,6 +41,7 @@ interface ArmoredDetailedQuoteViewProps {
   customer: CustomerInfo;
   armoredDoors: ArmoredDoorItem[];
   formatCurrency: (value: number) => string;
+  quoteNumber?: string;
   isMobileViewport?: boolean;
   onBack?: () => void;
   onSaveQuoteAuto?: () => void;
@@ -431,6 +432,7 @@ export default function ArmoredDetailedQuoteView({
   customer,
   armoredDoors,
   formatCurrency,
+  quoteNumber: quoteNumberProp,
   isMobileViewport = false,
   onBack,
   onSaveQuoteAuto,
@@ -514,6 +516,9 @@ export default function ArmoredDetailedQuoteView({
   }, []);
 
   const quoteNumber = React.useMemo(() => {
+    if (quoteNumberProp && quoteNumberProp.trim()) {
+      return quoteNumberProp.trim();
+    }
     const baseDate = (customer.date || new Date().toISOString().split('T')[0]).replace(/-/g, '').slice(0, 6);
     const seedSource = `${customer.name || ''}-${customer.phone || ''}-${armoredDoors[0]?.id || 301}`;
     let hash = 0;
@@ -522,7 +527,7 @@ export default function ArmoredDetailedQuoteView({
     }
     const seq = 100 + Math.abs(hash);
     return `ARM-${baseDate}-${seq}`;
-  }, [customer.date, customer.name, customer.phone, armoredDoors]);
+  }, [quoteNumberProp, customer.date, customer.name, customer.phone, armoredDoors]);
 
   const armoredTotalPrice = React.useMemo(() => {
     return calculateArmoredQuoteTotal(armoredDoors || []);

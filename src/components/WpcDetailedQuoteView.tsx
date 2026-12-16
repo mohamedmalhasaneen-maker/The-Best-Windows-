@@ -27,6 +27,7 @@ interface WpcDetailedQuoteViewProps {
   customer: CustomerInfo;
   wpcDoors: WpcDoorItem[];
   formatCurrency: (value: number) => string;
+  quoteNumber?: string;
   isMobileViewport?: boolean;
   onBack?: () => void;
 }
@@ -562,6 +563,7 @@ export default function WpcDetailedQuoteView({
   customer,
   wpcDoors,
   formatCurrency,
+  quoteNumber: quoteNumberProp,
   isMobileViewport = false,
   onBack,
 }: WpcDetailedQuoteViewProps) {
@@ -644,6 +646,9 @@ export default function WpcDetailedQuoteView({
   }, []);
 
   const quoteNumber = React.useMemo(() => {
+    if (quoteNumberProp && quoteNumberProp.trim()) {
+      return quoteNumberProp.trim();
+    }
     const baseDate = (customer.date || new Date().toISOString().split('T')[0]).replace(/-/g, '').slice(0, 6);
     const seedSource = `${customer.name || ''}-${customer.phone || ''}-${wpcDoors[0]?.id || 201}`;
     let hash = 0;
@@ -652,7 +657,7 @@ export default function WpcDetailedQuoteView({
     }
     const seq = 100 + Math.abs(hash);
     return `WPC-${baseDate}-${seq}`;
-  }, [customer.date, customer.name, customer.phone, wpcDoors]);
+  }, [quoteNumberProp, customer.date, customer.name, customer.phone, wpcDoors]);
 
   const { discountType = 'cash', discountValue = 0, notesAmount = 0, additionalNotes = [] } = customer;
 

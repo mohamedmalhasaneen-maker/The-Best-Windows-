@@ -198,6 +198,11 @@ export default function SavedQuotesModal({
                         <div className="space-y-1.5 flex-1 text-right">
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-black text-[#0F172A] text-sm sm:text-base">{quote.name}</span>
+                            {quote.quoteNumber && (
+                              <span className="text-[10px] sm:text-xs bg-amber-100 text-amber-950 font-black px-2 py-0.5 rounded-lg font-mono" dir="ltr">
+                                {quote.quoteNumber}
+                              </span>
+                            )}
                             <span className="text-[10px] sm:text-xs bg-slate-100 text-slate-600 font-bold px-2 py-0.5 rounded-lg flex items-center gap-1">
                               <Calendar size={11} />
                               {quote.date}

@@ -72,6 +72,7 @@ import SavedWpcQuotesModal from './components/SavedWpcQuotesModal';
 import SavedArmoredQuotesModal from './components/SavedArmoredQuotesModal';
 import CustomersModal from './components/CustomersModal';
 import PasswordModal from './components/PasswordModal';
+import NewQuoteConfirmModal from './components/NewQuoteConfirmModal';
 import { WpcDoorsSection } from './components/WpcDoorsSection';
 import { ArmoredDoorsSection } from './components/ArmoredDoorsSection';
 import { useOnlineStatus, useServiceWorkerUpdater } from './hooks/usePWA';
@@ -99,6 +100,16 @@ import {
   savePricingCache,
   type SyncQueueExecutor,
 } from './utils/offlineDb';
+import {
+  allocateNextQuoteNumber,
+  createEmptyCustomer,
+  createUniqueQuoteId,
+  getOrInitActiveQuoteNumber,
+  hasCustomerEnteredData,
+  shouldConfirmBeforeNewQuote,
+  writeActiveDraftQuoteNumber,
+  type QuoteSystemType,
+} from './utils/quoteNumberGenerator';
 
 const formatCurrency = (value: number) => {
   return (
@@ -208,31 +219,37 @@ export default function App() {
     }
   });
 
-  const [wpcCustomer, setWpcCustomer] = useState<CustomerInfo>({
-    name: '',
-    phone: '',
-    address: '',
-    date: new Date().toISOString().split('T')[0],
-    deliveryDate: '',
-    discountType: 'cash',
-    discountValue: 0,
-    notes: '',
-    notesAmount: 0,
-    additionalNotes: [],
-  });
+  const [wpcCustomer, setWpcCustomer] = useState<CustomerInfo>(() => createEmptyCustomer());
 
-  const [armoredCustomer, setArmoredCustomer] = useState<CustomerInfo>({
-    name: '',
-    phone: '',
-    address: '',
-    date: new Date().toISOString().split('T')[0],
-    deliveryDate: '',
-    discountType: 'cash',
-    discountValue: 0,
-    notes: '',
-    notesAmount: 0,
-    additionalNotes: [],
-  });
+  const [armoredCustomer, setArmoredCustomer] = useState<CustomerInfo>(() => createEmptyCustomer());
+
+  // Independent per-system sequential quote numbers, loaded quote IDs, dirty states, and reset nonces
+  const [pvcQuoteNumber, setPvcQuoteNumber] = useState<string>(() =>
+    getOrInitActiveQuoteNumber('pvc', savedQuotes.map((q) => q.quoteNumber))
+  );
+  const [wpcQuoteNumber, setWpcQuoteNumber] = useState<string>(() =>
+    getOrInitActiveQuoteNumber('wpc', savedWpcQuotes.map((q) => q.quoteNumber))
+  );
+  const [armoredQuoteNumber, setArmoredQuoteNumber] = useState<string>(() =>
+    getOrInitActiveQuoteNumber('armored', savedArmoredQuotes.map((q) => q.quoteNumber))
+  );
+
+  const [loadedPvcQuoteId, setLoadedPvcQuoteId] = useState<string | null>(null);
+  const [loadedWpcQuoteId, setLoadedWpcQuoteId] = useState<string | null>(null);
+  const [loadedArmoredQuoteId, setLoadedArmoredQuoteId] = useState<string | null>(null);
+
+  const [pvcDirty, setPvcDirty] = useState<boolean>(false);
+  const [wpcDirty, setWpcDirty] = useState<boolean>(false);
+  const [armoredDirty, setArmoredDirty] = useState<boolean>(false);
+
+  const [wpcResetNonce, setWpcResetNonce] = useState<number>(0);
+  const [armoredResetNonce, setArmoredResetNonce] = useState<number>(0);
+
+  const [newQuoteModal, setNewQuoteModal] = useState<{
+    system: QuoteSystemType;
+    isSaving: boolean;
+    errorMessage: string | null;
+  } | null>(null);
 
   // Authoritative shared pricing state (loaded strictly from Firestore, never from localStorage)
   const [profiles, setProfiles] = useState<Record<string, Profile>>(PROFILES);
@@ -270,18 +287,7 @@ export default function App() {
   const effectiveProfiles = loadedQuotePricing ? loadedQuotePricing.profiles : profiles;
   const effectiveAddons = loadedQuotePricing ? loadedQuotePricing.addons : addons;
 
-  const [customer, setCustomer] = useState<CustomerInfo>({
-    name: '',
-    phone: '',
-    address: '',
-    date: new Date().toISOString().split('T')[0],
-    deliveryDate: '',
-    discountType: 'cash',
-    discountValue: 0,
-    notes: '',
-    notesAmount: 0,
-    additionalNotes: [],
-  });
+  const [customer, setCustomer] = useState<CustomerInfo>(() => createEmptyCustomer());
 
   const [items, setItems] = useState<QuoteItem[]>(() => {
     const initialProfile = Object.keys(PROFILES)[0] || 'newline';
@@ -667,9 +673,33 @@ export default function App() {
         getOfflineRecords<SavedWpcQuote>('wpc_quote'),
         getOfflineRecords<SavedArmoredQuote>('armored_quote'),
         getOfflineRecords<SavedCustomer>('customer'),
-        getOfflineDraft<{ key: 'pvc_draft'; customer: CustomerInfo; items: QuoteItem[]; updatedAt: number }>('pvc_draft'),
-        getOfflineDraft<{ key: 'wpc_draft'; customer: CustomerInfo; doors: WpcDoorItem[]; updatedAt: number }>('wpc_draft'),
-        getOfflineDraft<{ key: 'armored_draft'; customer: CustomerInfo; doors: ArmoredDoorItem[]; updatedAt: number }>('armored_draft'),
+        getOfflineDraft<{
+          key: 'pvc_draft';
+          customer: CustomerInfo;
+          items: QuoteItem[];
+          quoteNumber?: string;
+          loadedQuoteId?: string | null;
+          isDirty?: boolean;
+          updatedAt: number;
+        }>('pvc_draft'),
+        getOfflineDraft<{
+          key: 'wpc_draft';
+          customer: CustomerInfo;
+          doors: WpcDoorItem[];
+          quoteNumber?: string;
+          loadedQuoteId?: string | null;
+          isDirty?: boolean;
+          updatedAt: number;
+        }>('wpc_draft'),
+        getOfflineDraft<{
+          key: 'armored_draft';
+          customer: CustomerInfo;
+          doors: ArmoredDoorItem[];
+          quoteNumber?: string;
+          loadedQuoteId?: string | null;
+          isDirty?: boolean;
+          updatedAt: number;
+        }>('armored_draft'),
         getAllSyncOps(),
       ]);
 
@@ -692,17 +722,47 @@ export default function App() {
 
       if (pvcDraft && !pvcDraftEditedRef.current) {
         if (pvcDraft.customer) setCustomer(pvcDraft.customer);
-        if (Array.isArray(pvcDraft.items) && pvcDraft.items.length > 0) {
+        if (Array.isArray(pvcDraft.items)) {
           setItems(pvcDraft.items);
+        }
+        if (pvcDraft.quoteNumber) {
+          setPvcQuoteNumber(pvcDraft.quoteNumber);
+          writeActiveDraftQuoteNumber('pvc', pvcDraft.quoteNumber);
+        }
+        if (pvcDraft.loadedQuoteId !== undefined) {
+          setLoadedPvcQuoteId(pvcDraft.loadedQuoteId);
+        }
+        if (typeof pvcDraft.isDirty === 'boolean') {
+          setPvcDirty(pvcDraft.isDirty);
         }
       }
       if (wpcDraft && !wpcDraftEditedRef.current) {
         if (wpcDraft.customer) setWpcCustomer(wpcDraft.customer);
         if (Array.isArray(wpcDraft.doors)) setWpcDoors(wpcDraft.doors);
+        if (wpcDraft.quoteNumber) {
+          setWpcQuoteNumber(wpcDraft.quoteNumber);
+          writeActiveDraftQuoteNumber('wpc', wpcDraft.quoteNumber);
+        }
+        if (wpcDraft.loadedQuoteId !== undefined) {
+          setLoadedWpcQuoteId(wpcDraft.loadedQuoteId);
+        }
+        if (typeof wpcDraft.isDirty === 'boolean') {
+          setWpcDirty(wpcDraft.isDirty);
+        }
       }
       if (armoredDraft && !armoredDraftEditedRef.current) {
         if (armoredDraft.customer) setArmoredCustomer(armoredDraft.customer);
         if (Array.isArray(armoredDraft.doors)) setArmoredDoors(armoredDraft.doors);
+        if (armoredDraft.quoteNumber) {
+          setArmoredQuoteNumber(armoredDraft.quoteNumber);
+          writeActiveDraftQuoteNumber('armored', armoredDraft.quoteNumber);
+        }
+        if (armoredDraft.loadedQuoteId !== undefined) {
+          setLoadedArmoredQuoteId(armoredDraft.loadedQuoteId);
+        }
+        if (typeof armoredDraft.isDirty === 'boolean') {
+          setArmoredDirty(armoredDraft.isDirty);
+        }
       }
 
       setPendingSyncCount(ops.length);
@@ -713,6 +773,46 @@ export default function App() {
     };
   }, []);
 
+  // Prevent clean active drafts from colliding with quote numbers synced from cloud
+  useEffect(() => {
+    if (!pvcDirty && loadedPvcQuoteId === null) {
+      if (savedQuotes.some((q) => q.quoteNumber === pvcQuoteNumber)) {
+        const nextNum = allocateNextQuoteNumber(
+          'pvc',
+          savedQuotes.map((q) => q.quoteNumber),
+          customer.date
+        );
+        setPvcQuoteNumber(nextNum);
+      }
+    }
+  }, [savedQuotes, pvcQuoteNumber, pvcDirty, loadedPvcQuoteId, customer.date]);
+
+  useEffect(() => {
+    if (!wpcDirty && loadedWpcQuoteId === null) {
+      if (savedWpcQuotes.some((q) => q.quoteNumber === wpcQuoteNumber)) {
+        const nextNum = allocateNextQuoteNumber(
+          'wpc',
+          savedWpcQuotes.map((q) => q.quoteNumber),
+          wpcCustomer.date
+        );
+        setWpcQuoteNumber(nextNum);
+      }
+    }
+  }, [savedWpcQuotes, wpcQuoteNumber, wpcDirty, loadedWpcQuoteId, wpcCustomer.date]);
+
+  useEffect(() => {
+    if (!armoredDirty && loadedArmoredQuoteId === null) {
+      if (savedArmoredQuotes.some((q) => q.quoteNumber === armoredQuoteNumber)) {
+        const nextNum = allocateNextQuoteNumber(
+          'armored',
+          savedArmoredQuotes.map((q) => q.quoteNumber),
+          armoredCustomer.date
+        );
+        setArmoredQuoteNumber(nextNum);
+      }
+    }
+  }, [savedArmoredQuotes, armoredQuoteNumber, armoredDirty, loadedArmoredQuoteId, armoredCustomer.date]);
+
   // Persist active PVC / WPC / Armored workspace drafts to IndexedDB whenever edited
   useEffect(() => {
     if (!hasHydratedIdbRef.current && !pvcDraftEditedRef.current) return;
@@ -720,9 +820,12 @@ export default function App() {
       key: 'pvc_draft',
       customer,
       items,
+      quoteNumber: pvcQuoteNumber,
+      loadedQuoteId: loadedPvcQuoteId,
+      isDirty: pvcDirty,
       updatedAt: Date.now(),
     });
-  }, [customer, items]);
+  }, [customer, items, pvcQuoteNumber, loadedPvcQuoteId, pvcDirty]);
 
   useEffect(() => {
     if (!hasHydratedIdbRef.current && !wpcDraftEditedRef.current) return;
@@ -730,9 +833,12 @@ export default function App() {
       key: 'wpc_draft',
       customer: wpcCustomer,
       doors: wpcDoors,
+      quoteNumber: wpcQuoteNumber,
+      loadedQuoteId: loadedWpcQuoteId,
+      isDirty: wpcDirty,
       updatedAt: Date.now(),
     });
-  }, [wpcCustomer, wpcDoors]);
+  }, [wpcCustomer, wpcDoors, wpcQuoteNumber, loadedWpcQuoteId, wpcDirty]);
 
   useEffect(() => {
     if (!hasHydratedIdbRef.current && !armoredDraftEditedRef.current) return;
@@ -740,9 +846,12 @@ export default function App() {
       key: 'armored_draft',
       customer: armoredCustomer,
       doors: armoredDoors,
+      quoteNumber: armoredQuoteNumber,
+      loadedQuoteId: loadedArmoredQuoteId,
+      isDirty: armoredDirty,
       updatedAt: Date.now(),
     });
-  }, [armoredCustomer, armoredDoors]);
+  }, [armoredCustomer, armoredDoors, armoredQuoteNumber, loadedArmoredQuoteId, armoredDirty]);
 
   const syncQueueExecutor = useMemo<SyncQueueExecutor>(
     () => ({
@@ -1037,6 +1146,7 @@ export default function App() {
 
   const addNewItem = () => {
     pvcDraftEditedRef.current = true;
+    setPvcDirty(true);
     setActiveMainTab('input');
     const defaultProfile = Object.keys(effectiveProfiles)[0] || 'newline';
     const newId = Date.now();
@@ -1061,6 +1171,7 @@ export default function App() {
 
   const handleDuplicateItem = (itemToDuplicate: QuoteItem) => {
     pvcDraftEditedRef.current = true;
+    setPvcDirty(true);
     setActiveMainTab('input');
     const newId = Date.now();
     const newItem: QuoteItem = {
@@ -1073,6 +1184,7 @@ export default function App() {
 
   const removeItem = (id: number) => {
     pvcDraftEditedRef.current = true;
+    setPvcDirty(true);
     setItems((prev) => {
       const remaining = prev.filter((item) => item.id !== id);
       if (remaining.length === 0) {
@@ -1100,6 +1212,7 @@ export default function App() {
 
   const updateItem = (id: number, field: string, value: any) => {
     pvcDraftEditedRef.current = true;
+    setPvcDirty(true);
     setItems((prevItems) =>
       prevItems.map((item) => {
         if (item.id === id) {
@@ -1360,11 +1473,13 @@ export default function App() {
 
   const handleAddWpcDoor = (newDoor: WpcDoorItem) => {
     wpcDraftEditedRef.current = true;
+    setWpcDirty(true);
     setWpcDoors((prev) => [...prev, newDoor]);
   };
 
   const handleUpdateWpcDoor = (id: number, updatedFields: Partial<WpcDoorItem>) => {
     wpcDraftEditedRef.current = true;
+    setWpcDirty(true);
     setWpcDoors((prev) =>
       prev.map((d) => (d.id === id ? ({ ...d, ...updatedFields } as WpcDoorItem) : d))
     );
@@ -1372,11 +1487,13 @@ export default function App() {
 
   const handleRemoveWpcDoor = (id: number) => {
     wpcDraftEditedRef.current = true;
+    setWpcDirty(true);
     setWpcDoors((prev) => prev.filter((d) => d.id !== id));
   };
 
   const handleDuplicateWpcDoor = (door: WpcDoorItem) => {
     wpcDraftEditedRef.current = true;
+    setWpcDirty(true);
     const duplicate: WpcDoorItem = {
       ...door,
       id: Date.now(),
@@ -1391,11 +1508,29 @@ export default function App() {
 
   const handleCustomerChange = (field: keyof CustomerInfo, value: any) => {
     pvcDraftEditedRef.current = true;
+    setPvcDirty(true);
     setCustomer((prev) => ({ ...prev, [field]: value }));
   };
 
-  const handleSaveCurrentQuote = async (name: string): Promise<SaveOutcomeStatus> => {
-    const combinedSubtotal = calculations.totalPrice + wpcTotalPrice;
+  const resolveUniqueQuoteNumberForSave = (
+    system: QuoteSystemType,
+    currentNum: string,
+    existingNumbers: (string | undefined)[],
+    dateStr?: string
+  ): string => {
+    const trimmed = currentNum.trim();
+    const alreadyExists = trimmed.length > 0 && existingNumbers.some((n) => n === trimmed);
+    if (!trimmed || alreadyExists) {
+      return allocateNextQuoteNumber(system, existingNumbers, dateStr);
+    }
+    return trimmed;
+  };
+
+  const handleSaveCurrentQuote = async (
+    name: string,
+    options?: { strictCloudWhenOnline?: boolean }
+  ): Promise<SaveOutcomeStatus> => {
+    const combinedSubtotal = calculations.totalPrice;
     const finalPrice = (() => {
       const val = customer.discountValue || 0;
       const type = customer.discountType || 'cash';
@@ -1408,13 +1543,19 @@ export default function App() {
       return Math.max(0, combinedSubtotal - discountAmt + totalNotesAmount);
     })();
 
+    const quoteNumToSave = resolveUniqueQuoteNumberForSave(
+      'pvc',
+      pvcQuoteNumber,
+      savedQuotes.map((q) => q.quoteNumber),
+      customer.date
+    );
+
     const newQuote: SavedQuote = {
-      id: Date.now().toString(),
+      id: createUniqueQuoteId('pvc'),
+      quoteNumber: quoteNumToSave,
       name: name,
-      customer: customer,
-      items: items,
-      wpcDoors: wpcDoors,
-      wpcTotal: wpcTotalPrice,
+      customer: JSON.parse(JSON.stringify(customer)),
+      items: JSON.parse(JSON.stringify(items)),
       pricingSnapshot: {
         profiles: JSON.parse(JSON.stringify(effectiveProfiles)),
         addons: JSON.parse(JSON.stringify(effectiveAddons)),
@@ -1422,6 +1563,11 @@ export default function App() {
       date: new Date().toLocaleDateString('ar-EG'),
       totalPrice: finalPrice,
     };
+
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (options?.strictCloudWhenOnline && !isOffline) {
+      await syncQueueExecutor.saveQuote(newQuote);
+    }
 
     const updated = [newQuote, ...savedQuotes.filter((q) => q.id !== newQuote.id)];
     setSavedQuotes(updated);
@@ -1432,14 +1578,6 @@ export default function App() {
       console.error(e);
     }
 
-    const op = await enqueueSyncOp({
-      entityType: 'quote',
-      recordId: newQuote.id,
-      action: 'upsert',
-      payload: newQuote,
-    });
-    await refreshPendingSyncCount();
-
     // Also automatically register or update customer in directory
     if (customer.name?.trim()) {
       void handleSaveCustomer({
@@ -1449,7 +1587,22 @@ export default function App() {
       }).catch((err) => console.warn('Auto customer save error:', err));
     }
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (options?.strictCloudWhenOnline && !isOffline) {
+      setPvcDirty(false);
+      showSaveNotice('cloud', 'تم حفظ عرض السعر ومزامنته مع السحابة بنجاح.');
+      return 'cloud';
+    }
+
+    const op = await enqueueSyncOp({
+      entityType: 'quote',
+      recordId: newQuote.id,
+      action: 'upsert',
+      payload: newQuote,
+    });
+    await refreshPendingSyncCount();
+
+    if (isOffline) {
+      setPvcDirty(false);
       showSaveNotice(
         'local-offline',
         'تم حفظ عرض السعر محلياً (غير متصل — ستتم المزامنة تلقائياً عند عودة الإنترنت).'
@@ -1461,6 +1614,7 @@ export default function App() {
       await syncQueueExecutor.saveQuote(newQuote);
       await removeSyncOp(op.opKey);
       await refreshPendingSyncCount();
+      setPvcDirty(false);
       showSaveNotice('cloud', 'تم حفظ عرض السعر ومزامنته مع السحابة بنجاح.');
       return 'cloud';
     } catch (err) {
@@ -1568,6 +1722,7 @@ export default function App() {
 
   const handleSelectCustomer = (selected: SavedCustomer) => {
     pvcDraftEditedRef.current = true;
+    setPvcDirty(true);
     setCustomer((prev) => ({
       ...prev,
       name: selected.name,
@@ -1579,6 +1734,7 @@ export default function App() {
 
   const handleSelectWpcCustomer = (selected: SavedCustomer) => {
     wpcDraftEditedRef.current = true;
+    setWpcDirty(true);
     setWpcCustomer((prev) => ({
       ...prev,
       name: selected.name,
@@ -1598,9 +1754,14 @@ export default function App() {
 
   const handleLoadQuote = (quote: SavedQuote) => {
     pvcDraftEditedRef.current = true;
-    setCustomer(quote.customer);
-    setItems(quote.items);
-    setWpcDoors(quote.wpcDoors || []);
+    setCustomer(JSON.parse(JSON.stringify(quote.customer)));
+    setItems(JSON.parse(JSON.stringify(quote.items || [])));
+    setLoadedPvcQuoteId(quote.id);
+    setPvcDirty(false);
+    if (quote.quoteNumber) {
+      setPvcQuoteNumber(quote.quoteNumber);
+      writeActiveDraftQuoteNumber('pvc', quote.quoteNumber);
+    }
     if (
       quote.pricingSnapshot &&
       quote.pricingSnapshot.profiles &&
@@ -1647,18 +1808,19 @@ export default function App() {
     }
   };
 
-  const handleSaveQuoteAuto = () => {
+  const handleSaveQuoteAuto = (options?: { strictCloudWhenOnline?: boolean }) => {
     const defaultName = customer.name?.trim()
       ? `عرض سعر - ${customer.name.trim()}`
       : `عرض سعر تلقائي - ${new Date().toLocaleDateString('ar-EG')} ${new Date().toLocaleTimeString(
           'ar-EG',
           { hour: '2-digit', minute: '2-digit' }
         )}`;
-    return handleSaveCurrentQuote(defaultName);
+    return handleSaveCurrentQuote(defaultName, options);
   };
 
   const handleWpcCustomerChange = (field: keyof CustomerInfo, value: any) => {
     wpcDraftEditedRef.current = true;
+    setWpcDirty(true);
     setWpcCustomer((prev) => ({ ...prev, [field]: value }));
   };
 
@@ -1681,7 +1843,10 @@ export default function App() {
     }
   }, [mergeAndPersistEntityList]);
 
-  const handleSaveCurrentWpcQuote = async (name: string): Promise<SaveOutcomeStatus> => {
+  const handleSaveCurrentWpcQuote = async (
+    name: string,
+    options?: { strictCloudWhenOnline?: boolean }
+  ): Promise<SaveOutcomeStatus> => {
     const finalPrice = (() => {
       const val = wpcCustomer.discountValue || 0;
       const type = wpcCustomer.discountType || 'cash';
@@ -1694,14 +1859,27 @@ export default function App() {
       return Math.max(0, wpcTotalPrice - discountAmt + totalNotesAmount);
     })();
 
+    const quoteNumToSave = resolveUniqueQuoteNumberForSave(
+      'wpc',
+      wpcQuoteNumber,
+      savedWpcQuotes.map((q) => q.quoteNumber),
+      wpcCustomer.date
+    );
+
     const newWpcQuote: SavedWpcQuote = {
-      id: Date.now().toString(),
+      id: createUniqueQuoteId('wpc'),
+      quoteNumber: quoteNumToSave,
       name: name,
-      customer: wpcCustomer,
-      wpcDoors: wpcDoors,
+      customer: JSON.parse(JSON.stringify(wpcCustomer)),
+      wpcDoors: JSON.parse(JSON.stringify(wpcDoors)),
       wpcTotal: finalPrice,
       date: new Date().toLocaleDateString('ar-EG'),
     };
+
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (options?.strictCloudWhenOnline && !isOffline) {
+      await syncQueueExecutor.saveWpcQuote(newWpcQuote);
+    }
 
     const updated = [newWpcQuote, ...savedWpcQuotes.filter((q) => q.id !== newWpcQuote.id)];
     setSavedWpcQuotes(updated);
@@ -1709,14 +1887,6 @@ export default function App() {
     try {
       localStorage.setItem('almekawy_saved_wpc_quotes', JSON.stringify(updated));
     } catch (e) {}
-
-    const op = await enqueueSyncOp({
-      entityType: 'wpc_quote',
-      recordId: newWpcQuote.id,
-      action: 'upsert',
-      payload: newWpcQuote,
-    });
-    await refreshPendingSyncCount();
 
     if (wpcCustomer.name?.trim()) {
       void handleSaveCustomer({
@@ -1726,7 +1896,22 @@ export default function App() {
       }).catch(() => {});
     }
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (options?.strictCloudWhenOnline && !isOffline) {
+      setWpcDirty(false);
+      showSaveNotice('cloud', 'تم حفظ عرض أسعار WPC ومزامنته مع السحابة بنجاح.');
+      return 'cloud';
+    }
+
+    const op = await enqueueSyncOp({
+      entityType: 'wpc_quote',
+      recordId: newWpcQuote.id,
+      action: 'upsert',
+      payload: newWpcQuote,
+    });
+    await refreshPendingSyncCount();
+
+    if (isOffline) {
+      setWpcDirty(false);
       showSaveNotice(
         'local-offline',
         'تم حفظ عرض أسعار WPC محلياً (غير متصل — ستتم المزامنة تلقائياً عند عودة الإنترنت).'
@@ -1738,6 +1923,7 @@ export default function App() {
       await syncQueueExecutor.saveWpcQuote(newWpcQuote);
       await removeSyncOp(op.opKey);
       await refreshPendingSyncCount();
+      setWpcDirty(false);
       showSaveNotice('cloud', 'تم حفظ عرض أسعار WPC ومزامنته مع السحابة بنجاح.');
       return 'cloud';
     } catch (err) {
@@ -1752,9 +1938,17 @@ export default function App() {
 
   const handleLoadWpcQuote = (quote: SavedWpcQuote) => {
     wpcDraftEditedRef.current = true;
-    setWpcCustomer(quote.customer);
-    setWpcDoors(quote.wpcDoors || []);
+    setWpcCustomer(JSON.parse(JSON.stringify(quote.customer)));
+    setWpcDoors(JSON.parse(JSON.stringify(quote.wpcDoors || [])));
+    setLoadedWpcQuoteId(quote.id);
+    setWpcDirty(false);
+    setWpcResetNonce((n) => n + 1);
+    if (quote.quoteNumber) {
+      setWpcQuoteNumber(quote.quoteNumber);
+      writeActiveDraftQuoteNumber('wpc', quote.quoteNumber);
+    }
     setActiveSystem('wpc');
+    setActiveWpcMainTab('input');
   };
 
   const handleDeleteWpcQuote = async (id: string) => {
@@ -1785,21 +1979,23 @@ export default function App() {
     }
   };
 
-  const handleSaveWpcQuoteAuto = () => {
+  const handleSaveWpcQuoteAuto = (options?: { strictCloudWhenOnline?: boolean }) => {
     const defaultName = wpcCustomer.name?.trim()
       ? `عرض سعر أبواب WPC - ${wpcCustomer.name.trim()}`
       : `عرض سعر أبواب WPC - ${new Date().toLocaleDateString('ar-EG')}`;
-    return handleSaveCurrentWpcQuote(defaultName);
+    return handleSaveCurrentWpcQuote(defaultName, options);
   };
 
   // Independent Armored Doors handlers
   const handleArmoredCustomerChange = (field: keyof CustomerInfo, value: any) => {
     armoredDraftEditedRef.current = true;
+    setArmoredDirty(true);
     setArmoredCustomer((prev) => ({ ...prev, [field]: value }));
   };
 
   const handleSelectArmoredCustomer = (selected: SavedCustomer) => {
     armoredDraftEditedRef.current = true;
+    setArmoredDirty(true);
     setArmoredCustomer((prev) => ({
       ...prev,
       name: selected.name,
@@ -1810,11 +2006,13 @@ export default function App() {
 
   const handleAddArmoredDoor = (newDoor: ArmoredDoorItem) => {
     armoredDraftEditedRef.current = true;
+    setArmoredDirty(true);
     setArmoredDoors((prev) => [...prev, newDoor]);
   };
 
   const handleUpdateArmoredDoor = (id: number, updatedFields: Partial<ArmoredDoorItem>) => {
     armoredDraftEditedRef.current = true;
+    setArmoredDirty(true);
     setArmoredDoors((prev) =>
       prev.map((d) => (d.id === id ? ({ ...d, ...updatedFields } as ArmoredDoorItem) : d))
     );
@@ -1822,11 +2020,13 @@ export default function App() {
 
   const handleRemoveArmoredDoor = (id: number) => {
     armoredDraftEditedRef.current = true;
+    setArmoredDirty(true);
     setArmoredDoors((prev) => prev.filter((d) => d.id !== id));
   };
 
   const handleDuplicateArmoredDoor = (door: ArmoredDoorItem) => {
     armoredDraftEditedRef.current = true;
+    setArmoredDirty(true);
     const duplicate: ArmoredDoorItem = {
       ...door,
       id: Date.now(),
@@ -1857,15 +2057,31 @@ export default function App() {
     }
   }, [mergeAndPersistEntityList]);
 
-  const handleSaveCurrentArmoredQuote = async (name: string): Promise<SaveOutcomeStatus> => {
+  const handleSaveCurrentArmoredQuote = async (
+    name: string,
+    options?: { strictCloudWhenOnline?: boolean }
+  ): Promise<SaveOutcomeStatus> => {
+    const quoteNumToSave = resolveUniqueQuoteNumberForSave(
+      'armored',
+      armoredQuoteNumber,
+      savedArmoredQuotes.map((q) => q.quoteNumber),
+      armoredCustomer.date
+    );
+
     const newArmoredQuote: SavedArmoredQuote = {
-      id: Date.now().toString(),
+      id: createUniqueQuoteId('armored'),
+      quoteNumber: quoteNumToSave,
       name,
-      customer: armoredCustomer,
-      armoredDoors,
+      customer: JSON.parse(JSON.stringify(armoredCustomer)),
+      armoredDoors: JSON.parse(JSON.stringify(armoredDoors)),
       armoredTotal: armoredTotalPrice,
       date: new Date().toLocaleDateString('ar-EG'),
     };
+
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (options?.strictCloudWhenOnline && !isOffline) {
+      await syncQueueExecutor.saveArmoredQuote(newArmoredQuote);
+    }
 
     const updated = [
       newArmoredQuote,
@@ -1877,14 +2093,6 @@ export default function App() {
       localStorage.setItem('almekawy_saved_armored_quotes', JSON.stringify(updated));
     } catch (e) {}
 
-    const op = await enqueueSyncOp({
-      entityType: 'armored_quote',
-      recordId: newArmoredQuote.id,
-      action: 'upsert',
-      payload: newArmoredQuote,
-    });
-    await refreshPendingSyncCount();
-
     if (armoredCustomer.name?.trim()) {
       void handleSaveCustomer({
         name: armoredCustomer.name.trim(),
@@ -1893,7 +2101,22 @@ export default function App() {
       }).catch(() => {});
     }
 
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    if (options?.strictCloudWhenOnline && !isOffline) {
+      setArmoredDirty(false);
+      showSaveNotice('cloud', 'تم حفظ عرض الأبواب المصفحة ومزامنته مع السحابة بنجاح.');
+      return 'cloud';
+    }
+
+    const op = await enqueueSyncOp({
+      entityType: 'armored_quote',
+      recordId: newArmoredQuote.id,
+      action: 'upsert',
+      payload: newArmoredQuote,
+    });
+    await refreshPendingSyncCount();
+
+    if (isOffline) {
+      setArmoredDirty(false);
       showSaveNotice(
         'local-offline',
         'تم حفظ عرض الأبواب المصفحة محلياً (غير متصل — ستتم المزامنة تلقائياً عند عودة الإنترنت).'
@@ -1905,6 +2128,7 @@ export default function App() {
       await syncQueueExecutor.saveArmoredQuote(newArmoredQuote);
       await removeSyncOp(op.opKey);
       await refreshPendingSyncCount();
+      setArmoredDirty(false);
       showSaveNotice('cloud', 'تم حفظ عرض الأبواب المصفحة ومزامنته مع السحابة بنجاح.');
       return 'cloud';
     } catch (err) {
@@ -1919,8 +2143,15 @@ export default function App() {
 
   const handleLoadArmoredQuote = (quote: SavedArmoredQuote) => {
     armoredDraftEditedRef.current = true;
-    setArmoredCustomer(quote.customer);
-    setArmoredDoors(quote.armoredDoors || []);
+    setArmoredCustomer(JSON.parse(JSON.stringify(quote.customer)));
+    setArmoredDoors(JSON.parse(JSON.stringify(quote.armoredDoors || [])));
+    setLoadedArmoredQuoteId(quote.id);
+    setArmoredDirty(false);
+    setArmoredResetNonce((n) => n + 1);
+    if (quote.quoteNumber) {
+      setArmoredQuoteNumber(quote.quoteNumber);
+      writeActiveDraftQuoteNumber('armored', quote.quoteNumber);
+    }
     setActiveSystem('armored');
     setActiveArmoredMainTab('input');
   };
@@ -1953,11 +2184,141 @@ export default function App() {
     }
   };
 
-  const handleSaveArmoredQuoteAuto = () => {
+  const handleSaveArmoredQuoteAuto = (options?: { strictCloudWhenOnline?: boolean }) => {
     const defaultName = armoredCustomer.name?.trim()
       ? `عرض سعر أبواب مصفحة - ${armoredCustomer.name.trim()}`
       : `عرض سعر أبواب مصفحة - ${new Date().toLocaleDateString('ar-EG')}`;
-    return handleSaveCurrentArmoredQuote(defaultName);
+    return handleSaveCurrentArmoredQuote(defaultName, options);
+  };
+
+  // Independent "Open New Quote" flow per system (PVC / WPC / Armored)
+  const resetSystemToNewQuote = (system: QuoteSystemType) => {
+    const emptyCust = createEmptyCustomer();
+    if (system === 'pvc') {
+      pvcDraftEditedRef.current = true;
+      const nextNum = allocateNextQuoteNumber(
+        'pvc',
+        [...savedQuotes.map((q) => q.quoteNumber), pvcQuoteNumber],
+        emptyCust.date
+      );
+      setCustomer(emptyCust);
+      setItems([]);
+      setLoadedQuotePricing(null);
+      setLoadedPvcQuoteId(null);
+      setPvcDirty(false);
+      setPvcQuoteNumber(nextNum);
+      setActiveMainTab('input');
+      showSaveNotice('cloud', `تم فتح عرض سعر UPVC جديد برقم ${nextNum}`);
+      return;
+    }
+
+    if (system === 'wpc') {
+      wpcDraftEditedRef.current = true;
+      const nextNum = allocateNextQuoteNumber(
+        'wpc',
+        [...savedWpcQuotes.map((q) => q.quoteNumber), wpcQuoteNumber],
+        emptyCust.date
+      );
+      setWpcCustomer(emptyCust);
+      setWpcDoors([]);
+      setLoadedWpcQuoteId(null);
+      setWpcDirty(false);
+      setWpcQuoteNumber(nextNum);
+      setWpcResetNonce((n) => n + 1);
+      setActiveWpcMainTab('input');
+      showSaveNotice('cloud', `تم فتح عرض سعر WPC جديد برقم ${nextNum}`);
+      return;
+    }
+
+    armoredDraftEditedRef.current = true;
+    const nextNum = allocateNextQuoteNumber(
+      'armored',
+      [...savedArmoredQuotes.map((q) => q.quoteNumber), armoredQuoteNumber],
+      emptyCust.date
+    );
+    setArmoredCustomer(emptyCust);
+    setArmoredDoors([]);
+    setLoadedArmoredQuoteId(null);
+    setArmoredDirty(false);
+    setArmoredQuoteNumber(nextNum);
+    setArmoredResetNonce((n) => n + 1);
+    setActiveArmoredMainTab('input');
+    showSaveNotice('cloud', `تم فتح عرض سعر أبواب مصفحة جديد برقم ${nextNum}`);
+  };
+
+  const handleRequestNewQuote = (system: QuoteSystemType) => {
+    let hasEnteredData = false;
+    let loadedId: string | null = null;
+    let isDirty = false;
+
+    if (system === 'pvc') {
+      hasEnteredData =
+        hasCustomerEnteredData(customer) ||
+        pvcDirty ||
+        (loadedPvcQuoteId !== null && items.length > 0);
+      loadedId = loadedPvcQuoteId;
+      isDirty = pvcDirty;
+    } else if (system === 'wpc') {
+      hasEnteredData = hasCustomerEnteredData(wpcCustomer) || wpcDoors.length > 0;
+      loadedId = loadedWpcQuoteId;
+      isDirty = wpcDirty;
+    } else {
+      hasEnteredData = hasCustomerEnteredData(armoredCustomer) || armoredDoors.length > 0;
+      loadedId = loadedArmoredQuoteId;
+      isDirty = armoredDirty;
+    }
+
+    if (!shouldConfirmBeforeNewQuote({ hasEnteredData, loadedQuoteId: loadedId, isDirty })) {
+      resetSystemToNewQuote(system);
+      return;
+    }
+
+    setNewQuoteModal({
+      system,
+      isSaving: false,
+      errorMessage: null,
+    });
+  };
+
+  const handleConfirmSaveAndNewQuote = async () => {
+    if (!newQuoteModal || newQuoteModal.isSaving) return;
+    const { system } = newQuoteModal;
+
+    setNewQuoteModal({ system, isSaving: true, errorMessage: null });
+
+    try {
+      let outcome: SaveOutcomeStatus;
+      if (system === 'pvc') {
+        outcome = await handleSaveQuoteAuto({ strictCloudWhenOnline: true });
+      } else if (system === 'wpc') {
+        outcome = await handleSaveWpcQuoteAuto({ strictCloudWhenOnline: true });
+      } else {
+        outcome = await handleSaveArmoredQuoteAuto({ strictCloudWhenOnline: true });
+      }
+
+      if (outcome === 'local-error') {
+        setNewQuoteModal({
+          system,
+          isSaving: false,
+          errorMessage:
+            'تعذر حفظ العرض الحالي في قاعدة البيانات السحابية. لم يتم مسح البيانات أو فتح عرض جديد؛ يرجى المحاولة مرة أخرى.',
+        });
+        return;
+      }
+
+      setNewQuoteModal(null);
+      resetSystemToNewQuote(system);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.trim()
+          ? err.message
+          : 'حدث خطأ غير متوقع أثناء حفظ العرض الحالي. تم الإبقاء على كافة البيانات دون مسح.';
+      setNewQuoteModal({
+        system,
+        isSaving: false,
+        errorMessage: `${msg} لم يتم مسح بيانات العرض الحالي.`,
+      });
+    }
   };
 
   const handlePrint = () => {
@@ -2082,6 +2443,8 @@ export default function App() {
                   onChange={handleWpcCustomerChange}
                   savedCustomers={savedCustomers}
                   onOpenCustomersModal={() => setPasswordTarget('customers')}
+                  quoteNumber={wpcQuoteNumber}
+                  onNewQuote={() => handleRequestNewQuote('wpc')}
                   onSaveCustomerToDirectory={async () => {
                     if (!wpcCustomer.name?.trim() || !wpcCustomer.phone?.trim()) return;
                     await handleSaveCustomer({
@@ -2092,6 +2455,7 @@ export default function App() {
                   }}
                   onSelectCustomer={(selected) => {
                     wpcDraftEditedRef.current = true;
+                    setWpcDirty(true);
                     setWpcCustomer((prev) => ({
                       ...prev,
                       name: selected.name,
@@ -2102,6 +2466,7 @@ export default function App() {
                 />
 
                 <WpcDoorsSection
+                  key={`wpc-section-${wpcResetNonce}`}
                   wpcDoors={wpcDoors}
                   wpcPricing={doorsPricing.wpc}
                   pricingSyncStatus={doorsPricingSyncStatus}
@@ -2125,6 +2490,7 @@ export default function App() {
                   customer={wpcCustomer}
                   wpcDoors={wpcDoors}
                   formatCurrency={formatCurrency}
+                  quoteNumber={wpcQuoteNumber}
                   isMobileViewport={isMobileViewport}
                   onBack={() => setActiveWpcMainTab('input')}
                 />
@@ -2198,24 +2564,37 @@ export default function App() {
                 onOpenCustomersModal={() => setPasswordTarget('customers')}
                 onSaveCustomerToDirectory={handleSaveCustomerFromForm}
                 onSelectCustomer={handleSelectCustomer}
+                quoteNumber={pvcQuoteNumber}
+                onNewQuote={() => handleRequestNewQuote('pvc')}
               />
 
               <div className="space-y-8 print:hidden">
-                <AnimatePresence mode="popLayout" initial={false}>
-                  {calculations.itemsCalculated.map((item, index) => (
-                    <ItemCard
-                      key={item.id}
-                      item={item}
-                      index={index}
-                      updateItem={updateItem}
-                      removeItem={removeItem}
-                      toggleAddon={toggleAddon}
-                      formatCurrency={formatCurrency}
-                      profiles={effectiveProfiles}
-                      addons={effectiveAddons}
-                    />
-                  ))}
-                </AnimatePresence>
+                {calculations.itemsCalculated.length === 0 ? (
+                  <div className="bg-white border-2 border-dashed border-slate-300 rounded-3xl p-8 text-center space-y-2">
+                    <p className="text-base font-black text-[#0F172A]">
+                      تم فتح عرض سعر جديد — لا توجد بنود مضافة بعد
+                    </p>
+                    <p className="text-xs font-bold text-slate-500">
+                      اضغط على «إضافة بند جديد (شباك / باب)» بالأسفل لبدء إدخال البنود لهذا العرض.
+                    </p>
+                  </div>
+                ) : (
+                  <AnimatePresence mode="popLayout" initial={false}>
+                    {calculations.itemsCalculated.map((item, index) => (
+                      <ItemCard
+                        key={item.id}
+                        item={item}
+                        index={index}
+                        updateItem={updateItem}
+                        removeItem={removeItem}
+                        toggleAddon={toggleAddon}
+                        formatCurrency={formatCurrency}
+                        profiles={effectiveProfiles}
+                        addons={effectiveAddons}
+                      />
+                    ))}
+                  </AnimatePresence>
+                )}
               </div>
 
               <div className="mt-10 flex justify-center print:hidden">
@@ -2253,6 +2632,7 @@ export default function App() {
                   profiles={effectiveProfiles}
                   addons={effectiveAddons}
                   wpcDoors={[]}
+                  quoteNumber={pvcQuoteNumber}
                   onBack={() => setActiveMainTab('input')}
                 />
               </div>
@@ -2339,6 +2719,8 @@ export default function App() {
                   onChange={handleArmoredCustomerChange}
                   savedCustomers={savedCustomers}
                   onOpenCustomersModal={() => setPasswordTarget('customers')}
+                  quoteNumber={armoredQuoteNumber}
+                  onNewQuote={() => handleRequestNewQuote('armored')}
                   onSaveCustomerToDirectory={async () => {
                     if (!armoredCustomer.name?.trim() || !armoredCustomer.phone?.trim()) return;
                     await handleSaveCustomer({
@@ -2351,6 +2733,7 @@ export default function App() {
                 />
 
                 <ArmoredDoorsSection
+                  key={`armored-section-${armoredResetNonce}`}
                   armoredDoors={armoredDoors}
                   armoredTypes={doorsPricing.armored}
                   pricingSyncStatus={doorsPricingSyncStatus}
@@ -2374,6 +2757,7 @@ export default function App() {
                   customer={armoredCustomer}
                   armoredDoors={armoredDoors}
                   formatCurrency={formatCurrency}
+                  quoteNumber={armoredQuoteNumber}
                   isMobileViewport={isMobileViewport}
                   onBack={() => setActiveArmoredMainTab('input')}
                   onSaveQuoteAuto={handleSaveArmoredQuoteAuto}
@@ -2494,6 +2878,36 @@ export default function App() {
             onDeleteCustomer={handleDeleteCustomer}
             onRefresh={fetchCustomersFromAllSources}
             isOnline={isOnline}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {newQuoteModal && (
+          <NewQuoteConfirmModal
+            isOpen={Boolean(newQuoteModal)}
+            systemLabel={
+              newQuoteModal.system === 'pvc'
+                ? 'UPVC'
+                : newQuoteModal.system === 'wpc'
+                ? 'أبواب WPC'
+                : 'الأبواب المصفحة'
+            }
+            currentQuoteNumber={
+              newQuoteModal.system === 'pvc'
+                ? pvcQuoteNumber
+                : newQuoteModal.system === 'wpc'
+                ? wpcQuoteNumber
+                : armoredQuoteNumber
+            }
+            isSaving={newQuoteModal.isSaving}
+            errorMessage={newQuoteModal.errorMessage}
+            onConfirmSaveAndNew={handleConfirmSaveAndNewQuote}
+            onCancel={() => {
+              if (!newQuoteModal.isSaving) {
+                setNewQuoteModal(null);
+              }
+            }}
           />
         )}
       </AnimatePresence>

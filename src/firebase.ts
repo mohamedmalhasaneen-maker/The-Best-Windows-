@@ -1350,12 +1350,19 @@ export async function fetchQuotesFromCloud(): Promise<SavedQuote[]> {
 
       const quoteRecord: SavedQuote = {
         id: data.id || docSnap.id,
+        quoteNumber: typeof data.quoteNumber === 'string' ? data.quoteNumber : undefined,
         name: data.name || 'عرض سعر بدون اسم',
         customer: customerData,
         items: Array.isArray(data.items) ? data.items : [],
         totalPrice: Number(data.totalPrice) || 0,
         date: data.date || new Date().toLocaleDateString('ar-EG'),
       };
+      if (Array.isArray(data.wpcDoors)) {
+        quoteRecord.wpcDoors = data.wpcDoors;
+      }
+      if (typeof data.wpcTotal === 'number') {
+        quoteRecord.wpcTotal = data.wpcTotal;
+      }
       if (data.pricingSnapshot && typeof data.pricingSnapshot === 'object') {
         quoteRecord.pricingSnapshot = data.pricingSnapshot;
       }
@@ -1405,12 +1412,19 @@ export function subscribeToQuotes(onUpdate: (quotes: SavedQuote[]) => void): () 
 
           const quoteRecord: SavedQuote = {
             id: data.id || docSnap.id,
+            quoteNumber: typeof data.quoteNumber === 'string' ? data.quoteNumber : undefined,
             name: data.name || 'عرض سعر بدون اسم',
             customer: customerData,
             items: Array.isArray(data.items) ? data.items : [],
             totalPrice: Number(data.totalPrice) || 0,
             date: data.date || new Date().toLocaleDateString('ar-EG'),
           };
+          if (Array.isArray(data.wpcDoors)) {
+            quoteRecord.wpcDoors = data.wpcDoors;
+          }
+          if (typeof data.wpcTotal === 'number') {
+            quoteRecord.wpcTotal = data.wpcTotal;
+          }
           if (data.pricingSnapshot && typeof data.pricingSnapshot === 'object') {
             quoteRecord.pricingSnapshot = data.pricingSnapshot;
           }
@@ -1666,6 +1680,7 @@ export async function fetchWpcQuotesFromCloud(): Promise<SavedWpcQuote[]> {
 
       const quoteRecord: SavedWpcQuote = {
         id: data.id || docSnap.id,
+        quoteNumber: typeof data.quoteNumber === 'string' ? data.quoteNumber : undefined,
         name: data.name || 'عرض سعر أبواب WPC',
         customer: customerData,
         wpcDoors: Array.isArray(data.wpcDoors) ? data.wpcDoors : [],
@@ -1709,6 +1724,7 @@ export function subscribeToWpcQuotes(onUpdate: (quotes: SavedWpcQuote[]) => void
 
           const quoteRecord: SavedWpcQuote = {
             id: data.id || docSnap.id,
+            quoteNumber: typeof data.quoteNumber === 'string' ? data.quoteNumber : undefined,
             name: data.name || 'عرض سعر أبواب WPC',
             customer: customerData,
             wpcDoors: Array.isArray(data.wpcDoors) ? data.wpcDoors : [],
@@ -1782,6 +1798,7 @@ export async function fetchArmoredQuotesFromCloud(): Promise<SavedArmoredQuote[]
 
       const quoteRecord: SavedArmoredQuote = {
         id: data.id || docSnap.id,
+        quoteNumber: typeof data.quoteNumber === 'string' ? data.quoteNumber : undefined,
         name: data.name || 'عرض سعر أبواب مصفحة',
         customer: customerData,
         armoredDoors: Array.isArray(data.armoredDoors) ? data.armoredDoors : [],
@@ -1828,6 +1845,7 @@ export function subscribeToArmoredQuotes(onUpdate: (quotes: SavedArmoredQuote[])
 
           const quoteRecord: SavedArmoredQuote = {
             id: data.id || docSnap.id,
+            quoteNumber: typeof data.quoteNumber === 'string' ? data.quoteNumber : undefined,
             name: data.name || 'عرض سعر أبواب مصفحة',
             customer: customerData,
             armoredDoors: Array.isArray(data.armoredDoors) ? data.armoredDoors : [],

@@ -6,6 +6,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 256, "description": "Unique identifier for the quote" },
+        "quoteNumber": { "type": "string", "maxLength": 100, "description": "Independent sequential quotation number for PVC system" },
         "name": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Name/label of the saved quote" },
         "customer": {
           "type": "object",
@@ -14,6 +15,14 @@
         "items": {
           "type": "array",
           "description": "List of window/door quote items"
+        },
+        "wpcDoors": {
+          "type": "array",
+          "description": "Optional legacy WPC doors list attached to quote"
+        },
+        "wpcTotal": {
+          "type": "number",
+          "description": "Optional legacy WPC doors total"
         },
         "pricingSnapshot": {
           "type": "object",
@@ -102,12 +111,31 @@
       },
       "required": ["proof", "verifiedAt"]
     },
+    "WpcQuote": {
+      "title": "WpcQuote",
+      "description": "Saved customer quotation strictly for the independent WPC Doors system",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 256, "description": "Unique identifier for the WPC quote" },
+        "quoteNumber": { "type": "string", "maxLength": 100, "description": "Independent sequential quotation number for WPC system" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Label of the saved WPC door quote" },
+        "customer": { "type": "object", "description": "Customer info associated with the WPC quote" },
+        "wpcDoors": { "type": "array", "description": "List of WPC door items in the quote" },
+        "wpcTotal": { "type": "number", "description": "Calculated total price in EGP" },
+        "date": { "type": "string", "maxLength": 100, "description": "Formatted date string" },
+        "createdAt": { "type": "string", "maxLength": 100, "description": "Creation timestamp" },
+        "updatedAt": { "type": "string", "maxLength": 100, "description": "Update ISO timestamp" },
+        "serverUpdatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" }
+      },
+      "required": ["id", "name", "customer", "wpcDoors", "wpcTotal"]
+    },
     "ArmoredQuote": {
       "title": "ArmoredQuote",
       "description": "Saved customer quotation strictly for the independent Armored Doors system",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 256, "description": "Unique identifier for the armored door quote" },
+        "quoteNumber": { "type": "string", "maxLength": 100, "description": "Independent sequential quotation number for Armored Doors system" },
         "name": { "type": "string", "minLength": 1, "maxLength": 500, "description": "Label of the saved armored door quote" },
         "customer": { "type": "object", "description": "Customer info associated with the armored quote" },
         "armoredDoors": { "type": "array", "description": "List of armored door items in the quote" },
@@ -154,6 +182,10 @@
     "/quotes/{quoteId}": {
       "schema": "Quote",
       "description": "Stored quotations for The Best Windows"
+    },
+    "/wpc_quotes/{quoteId}": {
+      "schema": "WpcQuote",
+      "description": "Stored quotations strictly for the independent WPC Doors system"
     },
     "/armored_quotes/{quoteId}": {
       "schema": "ArmoredQuote",

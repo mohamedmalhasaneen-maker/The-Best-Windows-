@@ -12,7 +12,9 @@ import {
   ChevronDown, 
   Sparkles,
   Search,
-  ExternalLink
+  ExternalLink,
+  FilePlus2,
+  Hash
 } from 'lucide-react';
 import { CustomerInfo, SavedCustomer } from '../types';
 import { normalizePhoneNumber } from '../firebase';
@@ -25,6 +27,8 @@ interface Props {
   onOpenCustomersModal?: () => void;
   onSaveCustomerToDirectory?: () => Promise<void>;
   onSelectCustomer?: (customer: SavedCustomer) => void;
+  quoteNumber?: string;
+  onNewQuote?: () => void;
 }
 
 export default function CustomerForm({ 
@@ -33,7 +37,9 @@ export default function CustomerForm({
   savedCustomers = [], 
   onOpenCustomersModal, 
   onSaveCustomerToDirectory,
-  onSelectCustomer 
+  onSelectCustomer,
+  quoteNumber,
+  onNewQuote,
 }: Props) {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -114,8 +120,30 @@ export default function CustomerForm({
           </p>
         </div>
 
-        {/* Action Status Badge */}
+        {/* Action Status Badge & New Quote Button */}
         <div className="flex flex-wrap items-center gap-2.5">
+          {quoteNumber && (
+            <div
+              className="flex items-center gap-1.5 py-2 px-3.5 bg-slate-100 text-[#0F172A] rounded-xl text-xs font-black border border-slate-200 font-mono"
+              dir="ltr"
+              title="رقم عرض السعر الحالي"
+            >
+              <Hash size={13} className="text-amber-600 shrink-0" />
+              <span>{quoteNumber}</span>
+            </div>
+          )}
+
+          {onNewQuote && (
+            <button
+              type="button"
+              onClick={onNewQuote}
+              className="min-h-[42px] px-4 py-2 bg-[#0F172A] hover:bg-black text-[#FACC15] border-2 border-[#0F172A] hover:border-[#FACC15] rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-sm transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+            >
+              <FilePlus2 size={16} className="shrink-0" />
+              <span>فتح عرض سعر جديد</span>
+            </button>
+          )}
+
           <div className="hidden sm:flex items-center gap-1.5 py-1.5 px-3.5 bg-green-50 text-green-700 rounded-full text-xs font-black border border-green-200">
             <CheckCircle2 size={14} />
             جاهز للطباعة بالتفاصيل

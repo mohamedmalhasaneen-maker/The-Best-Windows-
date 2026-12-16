@@ -36,6 +36,7 @@ interface Props {
   profiles: Record<string, Profile>;
   addons: Record<string, Addon>;
   wpcDoors?: WpcDoorItem[];
+  quoteNumber?: string;
   isMobileViewport?: boolean;
   onBack?: () => void;
 }
@@ -1065,6 +1066,7 @@ export default function DetailedQuoteView({
   profiles,
   addons,
   wpcDoors = [],
+  quoteNumber: quoteNumberProp,
   isMobileViewport = false,
   onBack,
 }: Props) {
@@ -1127,8 +1129,11 @@ export default function DetailedQuoteView({
     }
   }, []);
 
-  // Deterministic quote reference shared across Mobile preview, Desktop preview, Print & PDF
+  // Sequential quote reference shared across Mobile preview, Desktop preview, Print & PDF
   const quoteNumber = React.useMemo(() => {
+    if (quoteNumberProp && quoteNumberProp.trim()) {
+      return quoteNumberProp.trim();
+    }
     const baseDate = (customer.date || new Date().toISOString().split('T')[0])
       .replace(/-/g, '')
       .slice(0, 6);
@@ -1140,8 +1145,8 @@ export default function DetailedQuoteView({
       hash = (hash * 31 + seedSource.charCodeAt(i)) % 900;
     }
     const seq = 100 + Math.abs(hash);
-    return `BTW-${baseDate}-${seq}`;
-  }, [customer.date, customer.name, customer.phone, calculations.itemsCalculated, wpcDoors]);
+    return `PVC-${baseDate}-${seq}`;
+  }, [quoteNumberProp, customer.date, customer.name, customer.phone, calculations.itemsCalculated, wpcDoors]);
 
   const { discountType = 'cash', discountValue = 0, notesAmount = 0, additionalNotes = [] } = customer;
 

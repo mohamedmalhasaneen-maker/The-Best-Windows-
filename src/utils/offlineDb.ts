@@ -33,6 +33,9 @@ export interface PvcDraftState {
   key: 'pvc_draft';
   customer: CustomerInfo;
   items: QuoteItem[];
+  quoteNumber?: string;
+  loadedQuoteId?: string | null;
+  isDirty?: boolean;
   updatedAt: number;
 }
 
@@ -40,6 +43,9 @@ export interface WpcDraftState {
   key: 'wpc_draft';
   customer: CustomerInfo;
   doors: WpcDoorItem[];
+  quoteNumber?: string;
+  loadedQuoteId?: string | null;
+  isDirty?: boolean;
   updatedAt: number;
 }
 
@@ -47,6 +53,9 @@ export interface ArmoredDraftState {
   key: 'armored_draft';
   customer: CustomerInfo;
   doors: ArmoredDoorItem[];
+  quoteNumber?: string;
+  loadedQuoteId?: string | null;
+  isDirty?: boolean;
   updatedAt: number;
 }
 

@@ -181,8 +181,13 @@ export default function SavedWpcQuotesModal({
                       className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md transition flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
                     >
                       <div className="space-y-1.5 flex-1">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <h5 className="font-display font-black text-slate-900 text-sm">{quote.name}</h5>
+                          {quote.quoteNumber && (
+                            <span className="bg-slate-100 text-[#0F172A] text-[10px] font-black px-2 py-0.5 rounded-md font-mono" dir="ltr">
+                              {quote.quoteNumber}
+                            </span>
+                          )}
                           <span className="bg-amber-100 text-amber-900 text-[10px] font-black px-2 py-0.5 rounded-md font-mono">
                             {doorCount} {doorCount === 1 ? 'باب' : 'أبواب'}
                           </span>

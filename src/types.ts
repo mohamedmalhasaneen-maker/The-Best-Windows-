@@ -135,6 +135,7 @@ export interface WpcPricingConfig {
 
 export interface SavedQuote {
   id: string;
+  quoteNumber?: string;
   name: string;
   customer: CustomerInfo;
   items: QuoteItem[];
@@ -150,6 +151,7 @@ export interface SavedQuote {
 
 export interface SavedWpcQuote {
   id: string;
+  quoteNumber?: string;
   name: string;
   customer: CustomerInfo;
   wpcDoors: WpcDoorItem[];
@@ -193,6 +195,7 @@ export interface ArmoredDoorItem {
 
 export interface SavedArmoredQuote {
   id: string;
+  quoteNumber?: string;
   name: string;
   customer: CustomerInfo;
   armoredDoors: ArmoredDoorItem[];
